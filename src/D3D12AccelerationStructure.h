@@ -180,3 +180,75 @@ private:
 	D3D12Resource *buildInstances_ = nullptr; // the instance buffer Build reads
 	uint32_t instanceCount_ = 0;
 };
+
+// A partitioned TLAS (the Raytracing2 preview, D3D12Device::SupportsPartitionedTLAS). Its instances keep fixed
+// slots, InstanceIndex() in shaders, each in one partition or in the global partition. A build writes only the
+// instances it is given, and the implementation rebuilds only the partitions they are in, so partitions of still
+// instances keep their BVHs. The capacities are fixed for its lifetime.
+class D3D12PartitionedTLAS
+{
+public:
+	// Up to kOperationsPerFrame builds of one PTLAS per frame in flight, each with an operation block of its own.
+	static constexpr uint32_t kOperationsPerFrame = 4;
+
+	D3D12PartitionedTLAS(D3D12Device *device,
+						 const D3D12_RTAS_PARTITIONED_TLAS_INPUTS_DESC &inputs,
+						 uint32_t framesInFlight);
+
+	// The driver's sizes for a PTLAS with these inputs. Throws if it gives no result size, or if the device is
+	// removed by the query (which a driver may do for inputs it refuses, as the call cannot fail).
+	static D3D12_RTAS_OPERATION_PREBUILD_INFO Prebuild(D3D12Device *device,
+													   const D3D12_RTAS_PARTITIONED_TLAS_INPUTS_DESC &inputs);
+	~D3D12PartitionedTLAS();
+
+	D3D12PartitionedTLAS(const D3D12PartitionedTLAS &) = delete;
+	D3D12PartitionedTLAS &operator=(const D3D12PartitionedTLAS &) = delete;
+
+	// Applies argCount WRITE_INSTANCE records (D3D12_RTAS_PARTITIONED_TLAS_OPERATION_WRITE_INSTANCE_ARGS, tightly
+	// packed, 8-byte aligned) at args: to an empty PTLAS when initial, else to the PTLAS as last built, in place.
+	// frame counts frames (not frame in flight indices), whose GPU work is done framesInFlight frames later. The args
+	// need shader resource access at the build sync (an upload heap buffer has it), the scratch
+	// GetScratchSize() bytes, 256-byte aligned, that no other build is using. Follow with a barrier on the PTLAS
+	// before tracing it.
+	void WriteInstances(D3D12CommandList *cmdList,
+						uint64_t frame,
+						D3D12_GPU_VIRTUAL_ADDRESS args,
+						uint32_t argCount,
+						D3D12_GPU_VIRTUAL_ADDRESS scratch,
+						bool initial);
+
+	uint64_t GetResultSize() const
+	{
+		return resultSize_;
+	}
+
+	uint64_t GetScratchSize() const
+	{
+		return scratchSize_;
+	}
+
+	D3D12_GPU_VIRTUAL_ADDRESS GetGPUVirtualAddress() const;
+	D3D12Resource *GetResource() const
+	{
+		return resultBuffer_.get();
+	}
+
+private:
+	// One build's operation count (a UINT, padded to 8 bytes) and its one WRITE_INSTANCE operation.
+	struct OperationBlock
+	{
+		UINT operationCount;
+		UINT pad;
+		D3D12_RTAS_PARTITIONED_TLAS_OPERATION operation;
+	};
+
+	D3D12Device *device_ = nullptr;
+	D3D12_RTAS_PARTITIONED_TLAS_INPUTS_DESC inputs_ = {};
+	uint64_t resultSize_ = 0;
+	uint64_t scratchSize_ = 0;
+	std::unique_ptr<D3D12Resource> resultBuffer_;
+	std::unique_ptr<D3D12Buffer> operationBlocks_; // upload heap, kOperationsPerFrame per frame in flight, mapped
+	uint32_t framesInFlight_ = 0;
+	uint64_t lastFrame_ = UINT64_MAX;
+	uint32_t operationsThisFrame_ = 0;
+};

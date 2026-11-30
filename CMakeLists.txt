@@ -32,7 +32,8 @@ cpmaddpackage(
     OPTIONS
         "MI_BUILD_TESTS OFF"
 )
-cpmaddpackage("gh:Microsoft/DirectX-Headers@1.619.1")
+# Matches the preview Agility SDK (cmake/download_agility_sdk.cmake): its headers declare the partitioned TLAS.
+cpmaddpackage("gh:Microsoft/DirectX-Headers@1.722.1-preview")
 
 add_subdirectory("src")
 

@@ -163,6 +163,9 @@ public:
 											 D3D12_GPU_VIRTUAL_ADDRESS source,
 											 D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE mode);
 	void DispatchRays(const D3D12_DISPATCH_RAYS_DESC &desc);
+	// Raytracing 2 operations, such as a partitioned TLAS build (ID3D12CommandListRaytracing2).
+	bool SupportsRTASOperations() const;
+	void ExecuteIndirectRTASOperations(std::span<const D3D12_RTAS_OPERATION_DESC> descs);
 	void EmitUAVBarrier(D3D12Resource *resource = nullptr);
 
 	void WriteBreadcrumb(uint64_t destGpuVA,

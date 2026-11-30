@@ -99,8 +99,22 @@ public:
 		return ommSupported_;
 	}
 
+	// The partitioned TLAS (D3D12RaytracingPreview with ClustersAndPTLASSupported): ID3D12DeviceRaytracing2, and
+	// ExecuteIndirectRTASOperations on command lists that have ID3D12CommandListRaytracing2.
+	bool SupportsPartitionedTLAS() const
+	{
+		return ptlasSupported_;
+	}
+
+	void GetRTASOperationPrebuildInfo(const D3D12_RTAS_OPERATION_INPUTS &inputs, D3D12_RTAS_OPERATION_PREBUILD_INFO &outInfo);
+
+	// The process's local video memory budget and what it uses of it now; false if the adapter will not say.
+	bool QueryLocalVideoMemory(uint64_t &budget, uint64_t &usage) const;
+
 private:
 	void QueryShaderExecutionReordering();
+	void EnableRaytracingPreview();
+	void QueryPartitionedTLAS();
 
 	Microsoft::WRL::ComPtr<ID3D12Device> device_;
 	Microsoft::WRL::ComPtr<IDXGIFactory6> dxgiFactory_;
@@ -109,4 +123,7 @@ private:
 	bool serSupported_ = false;
 	bool serActuallyReorders_ = false;
 	bool ommSupported_ = false;
+	bool raytracingPreviewEnabled_ = false;
+	bool ptlasSupported_ = false;
+	Microsoft::WRL::ComPtr<ID3D12DeviceRaytracing2> raytracingDevice2_;
 };

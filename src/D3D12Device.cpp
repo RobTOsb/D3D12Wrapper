@@ -257,6 +257,11 @@ D3D12Device::D3D12Device(bool useSoftwareAdapter)
 	}
 #endif
 
+	// The partitioned TLAS is a preview feature of the preview Agility SDK, switched on before any device is made (the
+	// adapter search below makes some). Without Windows Developer Mode, or with D3D12_NO_RAYTRACING_PREVIEW set, it
+	// stays off and the scene uses ordinary TLASes.
+	EnableRaytracingPreview();
+
 	// Create DXGI Factory
 	hr = CreateDXGIFactory1(IID_PPV_ARGS(&dxgiFactory_));
 	if (FAILED(hr))
@@ -294,6 +299,7 @@ D3D12Device::D3D12Device(bool useSoftwareAdapter)
 	}
 
 	QueryShaderExecutionReordering();
+	QueryPartitionedTLAS();
 
 	Microsoft::WRL::ComPtr<IDXGIAdapter3> spAdapter;
 	hr = adapter_.As(&spAdapter);
@@ -369,6 +375,88 @@ void D3D12Device::QueryShaderExecutionReordering()
 		 static_cast<int>(options5.RaytracingTier) % 10,
 		 serSupported_ ? (serActuallyReorders_ ? "yes" : "yes (no-op on this driver)") : "no",
 		 ommSupported_ ? "yes" : "no");
+}
+
+void D3D12Device::EnableRaytracingPreview()
+{
+	char *disabled = nullptr;
+	size_t length = 0;
+	if (_dupenv_s(&disabled, &length, "D3D12_NO_RAYTRACING_PREVIEW") == 0 && disabled != nullptr)
+	{
+		free(disabled);
+		logi("D3D12RaytracingPreview: not enabled (D3D12_NO_RAYTRACING_PREVIEW is set)");
+		return;
+	}
+	UUID features[] = { D3D12RaytracingPreview };
+	const HRESULT hr = D3D12EnableExperimentalFeatures(static_cast<UINT>(std::size(features)), features, nullptr, nullptr);
+	raytracingPreviewEnabled_ = SUCCEEDED(hr);
+	if (raytracingPreviewEnabled_)
+	{
+		logi("D3D12RaytracingPreview: enabled");
+	}
+	else
+	{
+		logw("D3D12RaytracingPreview: could not be enabled (0x{:08X}); Windows Developer Mode and the preview Agility "
+			 "SDK runtime are needed. Partitioned TLASes are off.",
+			 static_cast<uint32_t>(hr));
+	}
+}
+
+void D3D12Device::QueryPartitionedTLAS()
+{
+	ptlasSupported_ = false;
+	if (!raytracingPreviewEnabled_)
+	{
+		return;
+	}
+	Microsoft::WRL::ComPtr<ID3D12Device16> device16;
+	D3D12_FEATURE_DATA_D3D12_OPTIONS_RAYTRACING2 raytracing2 = {};
+	HRESULT hr = device_.As(&device16);
+	if (SUCCEEDED(hr))
+	{
+		hr = device16->CheckFeatureSupport1(D3D12_FEATURE_D3D12_OPTIONS_RAYTRACING2,
+											&raytracing2,
+											sizeof(raytracing2),
+											D3D12_PREVIEW_SDK_VERSION);
+	}
+	if (FAILED(hr) || !raytracing2.ClustersAndPTLASSupported)
+	{
+		logi("Partitioned TLAS: not supported by this device or driver (0x{:08X})", static_cast<uint32_t>(hr));
+		return;
+	}
+	hr = device_.As(&raytracingDevice2_);
+	if (FAILED(hr))
+	{
+		logw("Partitioned TLAS: the device reports it, but has no ID3D12DeviceRaytracing2 (0x{:08X})",
+			 static_cast<uint32_t>(hr));
+		return;
+	}
+	ptlasSupported_ = true;
+	logi("Partitioned TLAS: supported");
+}
+
+void D3D12Device::GetRTASOperationPrebuildInfo(const D3D12_RTAS_OPERATION_INPUTS &inputs,
+											   D3D12_RTAS_OPERATION_PREBUILD_INFO &outInfo)
+{
+	if (raytracingDevice2_ == nullptr)
+	{
+		throw D3D12Exception("GetRTASOperationPrebuildInfo: the device has no ID3D12DeviceRaytracing2.", E_NOINTERFACE);
+	}
+	raytracingDevice2_->GetRTASOperationPrebuildInfo(&inputs, &outInfo);
+}
+
+bool D3D12Device::QueryLocalVideoMemory(uint64_t &budget, uint64_t &usage) const
+{
+	Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter3;
+	DXGI_QUERY_VIDEO_MEMORY_INFO info = {};
+	if (FAILED(adapter_.As(&adapter3)) ||
+		FAILED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)))
+	{
+		return false;
+	}
+	budget = info.Budget;
+	usage = info.CurrentUsage;
+	return true;
 }
 
 void D3D12Device::GetCopyableFootprints1(const D3D12_RESOURCE_DESC1 &desc,

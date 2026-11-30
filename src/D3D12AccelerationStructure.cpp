@@ -1,6 +1,7 @@
 #include "D3D12AccelerationStructure.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 
 #include "D3D12Buffer.h"
@@ -352,5 +353,103 @@ void D3D12TopLevelAS::Build(D3D12CommandList *cmdList,
 D3D12_GPU_VIRTUAL_ADDRESS D3D12TopLevelAS::GetGPUVirtualAddress() const
 {
 	CreateBuffers();
+	return resultBuffer_->GetResource()->GetGPUVirtualAddress();
+}
+
+D3D12PartitionedTLAS::D3D12PartitionedTLAS(D3D12Device *device,
+										   const D3D12_RTAS_PARTITIONED_TLAS_INPUTS_DESC &inputs,
+										   uint32_t framesInFlight)
+	: device_(device)
+	, inputs_(inputs)
+	, framesInFlight_(std::max(framesInFlight, 1u))
+{
+	const D3D12_RTAS_OPERATION_PREBUILD_INFO prebuildInfo = Prebuild(device_, inputs_);
+	resultSize_ = prebuildInfo.ResultDataMaxSizeInBytes;
+	scratchSize_ = std::max<uint64_t>(prebuildInfo.ScratchDataSizeInBytes, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
+	resultBuffer_ = device_->CreateAccelerationStructureBuffer(resultSize_, false);
+	resultBuffer_->SetName(L"PartitionedTLAS");
+
+	D3D12_RESOURCE_DESC1 blockDesc = {};
+	blockDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+	blockDesc.Width = sizeof(OperationBlock) * kOperationsPerFrame * framesInFlight_;
+	blockDesc.Height = 1;
+	blockDesc.DepthOrArraySize = 1;
+	blockDesc.MipLevels = 1;
+	blockDesc.Format = DXGI_FORMAT_UNKNOWN;
+	blockDesc.SampleDesc = { 1, 0 };
+	blockDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+	operationBlocks_ = device_->CreateBuffer(blockDesc, D3D12_HEAP_TYPE_UPLOAD, D3D12_BARRIER_LAYOUT_UNDEFINED);
+	operationBlocks_->SetName(L"PartitionedTLASOperations");
+	operationBlocks_->Map();
+}
+
+D3D12PartitionedTLAS::~D3D12PartitionedTLAS() = default;
+
+D3D12_RTAS_OPERATION_PREBUILD_INFO D3D12PartitionedTLAS::Prebuild(D3D12Device *device,
+																   const D3D12_RTAS_PARTITIONED_TLAS_INPUTS_DESC &inputs)
+{
+	D3D12_RTAS_OPERATION_INPUTS operationInputs = {};
+	operationInputs.Type = D3D12_RTAS_OPERATION_TYPE_PARTITIONED_TLAS;
+	operationInputs.pPartitionedTLASInputsDesc = &inputs;
+	D3D12_RTAS_OPERATION_PREBUILD_INFO info = {};
+	device->GetRTASOperationPrebuildInfo(operationInputs, info);
+	const HRESULT removed = device->GetNativeDevice()->GetDeviceRemovedReason();
+	if (FAILED(removed))
+	{
+		throw D3D12Exception("D3D12PartitionedTLAS: the device was removed by the prebuild info query.", removed);
+	}
+	if (info.ResultDataMaxSizeInBytes == 0)
+	{
+		throw std::runtime_error("D3D12PartitionedTLAS: the prebuild info gave no result size.");
+	}
+	return info;
+}
+
+void D3D12PartitionedTLAS::WriteInstances(D3D12CommandList *cmdList,
+										  uint64_t frame,
+										  D3D12_GPU_VIRTUAL_ADDRESS args,
+										  uint32_t argCount,
+										  D3D12_GPU_VIRTUAL_ADDRESS scratch,
+										  bool initial)
+{
+	if (frame != lastFrame_)
+	{
+		lastFrame_ = frame;
+		operationsThisFrame_ = 0;
+	}
+	if (operationsThisFrame_ >= kOperationsPerFrame)
+	{
+		throw std::runtime_error("D3D12PartitionedTLAS: more builds in one frame than kOperationsPerFrame.");
+	}
+	const uint32_t slot = static_cast<uint32_t>(frame % framesInFlight_) * kOperationsPerFrame + operationsThisFrame_++;
+
+	OperationBlock block = {};
+	block.operationCount = 1;
+	block.operation.Type = D3D12_RTAS_PARTITIONED_TLAS_OPERATION_TYPE_WRITE_INSTANCE;
+	block.operation.ArgCount = argCount;
+	block.operation.ArgData.StartAddress = args;
+	block.operation.ArgData.StrideInBytes = sizeof(D3D12_RTAS_PARTITIONED_TLAS_OPERATION_WRITE_INSTANCE_ARGS);
+	std::memcpy(static_cast<uint8_t *>(operationBlocks_->GetMappedData()) + slot * sizeof(OperationBlock),
+				&block,
+				sizeof(block));
+	const D3D12_GPU_VIRTUAL_ADDRESS blockAddress =
+			operationBlocks_->GetResource()->GetGPUVirtualAddress() + slot * sizeof(OperationBlock);
+
+	D3D12_RTAS_PARTITIONED_TLAS_OPERATION_DATA data = {};
+	data.SourceAccelerationStructureData = initial ? 0 : GetGPUVirtualAddress();
+	data.DestAccelerationStructureData = GetGPUVirtualAddress();
+	data.ScratchAccelerationStructureData = scratch;
+	data.IndirectPartitionedTlasOpCount = blockAddress + offsetof(OperationBlock, operationCount);
+	data.IndirectPartitionedTlasOps = blockAddress + offsetof(OperationBlock, operation);
+
+	D3D12_RTAS_OPERATION_DESC desc = {};
+	desc.Inputs.Type = D3D12_RTAS_OPERATION_TYPE_PARTITIONED_TLAS;
+	desc.Inputs.pPartitionedTLASInputsDesc = &inputs_;
+	desc.pPartitionedTlasOperationData = &data;
+	cmdList->ExecuteIndirectRTASOperations(std::span<const D3D12_RTAS_OPERATION_DESC>(&desc, 1));
+}
+
+D3D12_GPU_VIRTUAL_ADDRESS D3D12PartitionedTLAS::GetGPUVirtualAddress() const
+{
 	return resultBuffer_->GetResource()->GetGPUVirtualAddress();
 }

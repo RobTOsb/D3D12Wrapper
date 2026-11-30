@@ -630,6 +630,25 @@ void D3D12CommandList::BuildRaytracingAccelerationStructure(
 	commandList4->BuildRaytracingAccelerationStructure(&desc, numPostbuildInfoDescs, postbuildInfoDescs);
 }
 
+bool D3D12CommandList::SupportsRTASOperations() const
+{
+	Microsoft::WRL::ComPtr<ID3D12CommandListRaytracing2> raytracing2;
+	return SUCCEEDED(commandList_.As(&raytracing2));
+}
+
+void D3D12CommandList::ExecuteIndirectRTASOperations(std::span<const D3D12_RTAS_OPERATION_DESC> descs)
+{
+	Microsoft::WRL::ComPtr<ID3D12CommandListRaytracing2> raytracing2;
+	HRESULT hr = commandList_.As(&raytracing2);
+	if (FAILED(hr))
+	{
+		throw D3D12Exception("Failed to query ID3D12CommandListRaytracing2 interface.", hr);
+	}
+	raytracing2->ExecuteIndirectRTASOperations(static_cast<UINT>(descs.size()),
+											   descs.data(),
+											   D3D12_EXECUTE_INDIRECT_RTAS_OPERATIONS_FLAG_NONE);
+}
+
 void D3D12CommandList::CopyRaytracingAccelerationStructure(D3D12_GPU_VIRTUAL_ADDRESS dest,
 														   D3D12_GPU_VIRTUAL_ADDRESS source,
 														   D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE mode)
