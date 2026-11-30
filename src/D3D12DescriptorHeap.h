@@ -34,9 +34,12 @@ public:
 
 	void BeginFrame(uint32_t frameIndex);
 
+	// Copies what changed into this frame's shader visible heap.
 	void Flush();
 
+	// Every descriptor changed, or just the one at index, which is all most changes need.
 	void MarkDirty();
+	void MarkDirty(uint32_t index);
 
 	uint32_t GetResourceDescriptorSize() const
 	{
@@ -67,7 +70,8 @@ private:
 	struct FrameHeaps
 	{
 		Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> resourceHeap;
-		bool dirty = true;
+		bool dirty = true; // all of it
+		std::vector<uint32_t> dirtyIndices; // else just these
 	};
 
 	Microsoft::WRL::ComPtr<ID3D12Device> device_;

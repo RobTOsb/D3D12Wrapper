@@ -144,7 +144,7 @@ DescriptorHandle D3D12DescriptorHeap::CreateSRV(D3D12Resource *resource, D3D12_S
 	CPUDescriptorHandle destHandle = GetCPUDescriptorHandle(descriptorIndex);
 
 	device_->CreateShaderResourceView(resource->GetResource(), &srvDesc, destHandle);
-	MarkDirty();
+	MarkDirty(descriptorIndex);
 
 	return DescriptorHandle{ descriptorIndex };
 }
@@ -162,7 +162,7 @@ DescriptorHandle D3D12DescriptorHeap::CreateUAV(D3D12Resource *resource, D3D12_U
 	CPUDescriptorHandle destHandle = GetCPUDescriptorHandle(descriptorIndex);
 
 	device_->CreateUnorderedAccessView(resource->GetResource(), nullptr, &uavDesc, destHandle);
-	MarkDirty();
+	MarkDirty(descriptorIndex);
 
 	return DescriptorHandle{ descriptorIndex };
 }
@@ -171,7 +171,7 @@ void D3D12DescriptorHeap::CreateSRVAt(uint32_t index, D3D12Resource *resource, D
 {
 	CPUDescriptorHandle destHandle = GetCPUDescriptorHandle(index);
 	device_->CreateShaderResourceView(resource->GetResource(), &srvDesc, destHandle);
-	MarkDirty();
+	MarkDirty(index);
 }
 
 void D3D12DescriptorHeap::CreateUAVAt(uint32_t index,
@@ -180,7 +180,7 @@ void D3D12DescriptorHeap::CreateUAVAt(uint32_t index,
 {
 	CPUDescriptorHandle destHandle = GetCPUDescriptorHandle(index);
 	device_->CreateUnorderedAccessView(resource->GetResource(), nullptr, &uavDesc, destHandle);
-	MarkDirty();
+	MarkDirty(index);
 }
 
 DescriptorHandle D3D12DescriptorHeap::CreateCBV(const D3D12_CONSTANT_BUFFER_VIEW_DESC &cbvDesc)
@@ -196,7 +196,7 @@ DescriptorHandle D3D12DescriptorHeap::CreateCBV(const D3D12_CONSTANT_BUFFER_VIEW
 	CPUDescriptorHandle destHandle = GetCPUDescriptorHandle(descriptorIndex);
 
 	device_->CreateConstantBufferView(&cbvDesc, destHandle);
-	MarkDirty();
+	MarkDirty(descriptorIndex);
 
 	return DescriptorHandle{ descriptorIndex };
 }
@@ -239,7 +239,7 @@ DescriptorHandle D3D12DescriptorHeap::CreateAccelerationStructureSRV(D3D12_GPU_V
 
 	// Resource must be nullptr for acceleration structure SRVs.
 	device_->CreateShaderResourceView(nullptr, &srvDesc, destHandle);
-	MarkDirty();
+	MarkDirty(descriptorIndex);
 
 	return DescriptorHandle{ descriptorIndex };
 }
@@ -275,17 +275,25 @@ void D3D12DescriptorHeap::Flush()
 	}
 
 	FrameHeaps &frame = frameHeaps_[currentFrameIndex_];
-	if (!frame.dirty)
+	const D3D12_CPU_DESCRIPTOR_HANDLE dst = frame.resourceHeap->GetCPUDescriptorHandleForHeapStart();
+	const D3D12_CPU_DESCRIPTOR_HANDLE src = resourceDescriptorHeap_->GetCPUDescriptorHandleForHeapStart();
+	const D3D12_DESCRIPTOR_HEAP_TYPE type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+	if (frame.dirty)
 	{
-		return;
+		device_->CopyDescriptorsSimple(numDescriptors_, dst, src, type);
 	}
-
-	device_->CopyDescriptorsSimple(numDescriptors_,
-								   frame.resourceHeap->GetCPUDescriptorHandleForHeapStart(),
-								   resourceDescriptorHeap_->GetCPUDescriptorHandleForHeapStart(),
-								   D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-
+	else
+	{
+		for (uint32_t index: frame.dirtyIndices)
+		{
+			device_->CopyDescriptorsSimple(1,
+										   CPUDescriptorHandle(dst, static_cast<INT>(index), resourceDescriptorSize_),
+										   CPUDescriptorHandle(src, static_cast<INT>(index), resourceDescriptorSize_),
+										   type);
+		}
+	}
 	frame.dirty = false;
+	frame.dirtyIndices.clear();
 }
 
 void D3D12DescriptorHeap::MarkDirty()
@@ -293,5 +301,28 @@ void D3D12DescriptorHeap::MarkDirty()
 	for (FrameHeaps &frame: frameHeaps_)
 	{
 		frame.dirty = true;
+		frame.dirtyIndices.clear();
+	}
+}
+
+void D3D12DescriptorHeap::MarkDirty(uint32_t index)
+{
+	// Past this many, one copy of the whole heap is the cheaper flush.
+	constexpr size_t kMaxDirtyIndices = 1 << 16;
+	for (FrameHeaps &frame: frameHeaps_)
+	{
+		if (frame.dirty)
+		{
+			continue;
+		}
+		if (frame.dirtyIndices.size() < kMaxDirtyIndices)
+		{
+			frame.dirtyIndices.push_back(index);
+		}
+		else
+		{
+			frame.dirty = true;
+			frame.dirtyIndices.clear();
+		}
 	}
 }

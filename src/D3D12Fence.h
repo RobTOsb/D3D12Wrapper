@@ -8,7 +8,10 @@ class D3D12Fence
 {
 public:
 	D3D12Fence(Microsoft::WRL::ComPtr<ID3D12Device> device, uint64_t initialValue = 0);
-	~D3D12Fence() = default;
+	~D3D12Fence();
+
+	D3D12Fence(const D3D12Fence &) = delete;
+	D3D12Fence &operator=(const D3D12Fence &) = delete;
 
 	Microsoft::WRL::ComPtr<ID3D12Fence> GetNativeFence() const
 	{

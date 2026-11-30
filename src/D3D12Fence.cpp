@@ -17,6 +17,11 @@ D3D12Fence::D3D12Fence(Microsoft::WRL::ComPtr<ID3D12Device> device, uint64_t ini
     }
 }
 
+D3D12Fence::~D3D12Fence()
+{
+    CloseHandle(fenceEvent_);
+}
+
 uint64_t D3D12Fence::GetCompletedValue() const
 {
     return fence_->GetCompletedValue();
