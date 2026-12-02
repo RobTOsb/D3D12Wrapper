@@ -217,6 +217,14 @@ public:
 						D3D12_GPU_VIRTUAL_ADDRESS scratch,
 						bool initial);
 
+	// Applies the operations a shader wrote (D3D12_RTAS_PARTITIONED_TLAS_OPERATION, at most one of each type) to the
+	// PTLAS as last built, in place: opCount is the address of their UINT count, ops of the first. Both need shader
+	// resource access at the build sync, as do the arguments the operations point at; the scratch as WriteInstances.
+	void ApplyOperations(D3D12CommandList *cmdList,
+						 D3D12_GPU_VIRTUAL_ADDRESS opCount,
+						 D3D12_GPU_VIRTUAL_ADDRESS ops,
+						 D3D12_GPU_VIRTUAL_ADDRESS scratch);
+
 	uint64_t GetResultSize() const
 	{
 		return resultSize_;

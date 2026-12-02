@@ -387,12 +387,22 @@ void D3D12Device::EnableRaytracingPreview()
 		logi("D3D12RaytracingPreview: not enabled (D3D12_NO_RAYTRACING_PREVIEW is set)");
 		return;
 	}
-	UUID features[] = { D3D12RaytracingPreview };
-	const HRESULT hr = D3D12EnableExperimentalFeatures(static_cast<UINT>(std::size(features)), features, nullptr, nullptr);
+
+	UUID features[] = { D3D12RaytracingPreview, D3D12ExperimentalShaderModels };
+	HRESULT hr = D3D12EnableExperimentalFeatures(static_cast<UINT>(std::size(features)), features, nullptr, nullptr);
+	experimentalShaderModelsEnabled_ = SUCCEEDED(hr);
+	if (!experimentalShaderModelsEnabled_)
+	{
+		logw("D3D12ExperimentalShaderModels: could not be enabled with D3D12RaytracingPreview (0x{:08X}); "
+			 "clustered geometry is off",
+			 static_cast<uint32_t>(hr));
+		hr = D3D12EnableExperimentalFeatures(1, features, nullptr, nullptr);
+	}
 	raytracingPreviewEnabled_ = SUCCEEDED(hr);
 	if (raytracingPreviewEnabled_)
 	{
-		logi("D3D12RaytracingPreview: enabled");
+		logi("D3D12RaytracingPreview: enabled{}",
+			 experimentalShaderModelsEnabled_ ? ", with D3D12ExperimentalShaderModels" : "");
 	}
 	else
 	{
@@ -433,6 +443,17 @@ void D3D12Device::QueryPartitionedTLAS()
 	}
 	ptlasSupported_ = true;
 	logi("Partitioned TLAS: supported");
+
+	// Tracing clustered geometry: the state object flag that allows it is refused below Shader Model 6.10.
+	D3D12_FEATURE_DATA_SHADER_MODEL shaderModel = { D3D_SHADER_MODEL_6_10 };
+	clusteredGeometrySupported_ =
+			SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) &&
+			shaderModel.HighestShaderModel >= D3D_SHADER_MODEL_6_10;
+	logi("Clustered geometry: {}",
+		 clusteredGeometrySupported_ ? "supported"
+									 : (experimentalShaderModelsEnabled_ ? "not supported (no Shader Model 6.10)"
+																		 : "off (needs D3D12ExperimentalShaderModels for "
+																		   "Shader Model 6.10)"));
 }
 
 void D3D12Device::GetRTASOperationPrebuildInfo(const D3D12_RTAS_OPERATION_INPUTS &inputs,

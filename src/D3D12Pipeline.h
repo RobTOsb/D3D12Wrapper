@@ -251,7 +251,8 @@ public:
 	~D3D12ComputePipeline() = default;
 
 	D3D12ComputePipeline &BuildRootSignatureFromShader(const ShaderCompilationResult &compileResult);
-	void BuildComputePipeline(const ShaderCompilationResult &compileResult);
+	// allowClusteredGeometry lets the shader's ray queries (before Shader Model 6.9) meet cluster BLASes.
+	void BuildComputePipeline(const ShaderCompilationResult &compileResult, bool allowClusteredGeometry = false);
 
 	Microsoft::WRL::ComPtr<ID3D12RootSignature> GetNativeRootSignature() const
 	{
@@ -299,6 +300,7 @@ struct D3D12RaytracingPipelineCreateInfo
 	uint32_t maxAttributeSizeInBytes = 8; // Default: built-in triangle attributes (barycentrics)
 	uint32_t maxTraceRecursionDepth = 1;
 	bool allowOpacityMicromaps = false;
+	bool allowClusteredGeometry = false; // TraceRay may meet cluster BLASes (Raytracing2 preview)
 
 	std::vector<D3D12RaytracingLocalRootSignatureAssociation> localRootSignatures;
 };

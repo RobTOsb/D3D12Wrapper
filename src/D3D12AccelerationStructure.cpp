@@ -449,6 +449,25 @@ void D3D12PartitionedTLAS::WriteInstances(D3D12CommandList *cmdList,
 	cmdList->ExecuteIndirectRTASOperations(std::span<const D3D12_RTAS_OPERATION_DESC>(&desc, 1));
 }
 
+void D3D12PartitionedTLAS::ApplyOperations(D3D12CommandList *cmdList,
+										   D3D12_GPU_VIRTUAL_ADDRESS opCount,
+										   D3D12_GPU_VIRTUAL_ADDRESS ops,
+										   D3D12_GPU_VIRTUAL_ADDRESS scratch)
+{
+	D3D12_RTAS_PARTITIONED_TLAS_OPERATION_DATA data = {};
+	data.SourceAccelerationStructureData = GetGPUVirtualAddress();
+	data.DestAccelerationStructureData = GetGPUVirtualAddress();
+	data.ScratchAccelerationStructureData = scratch;
+	data.IndirectPartitionedTlasOpCount = opCount;
+	data.IndirectPartitionedTlasOps = ops;
+
+	D3D12_RTAS_OPERATION_DESC desc = {};
+	desc.Inputs.Type = D3D12_RTAS_OPERATION_TYPE_PARTITIONED_TLAS;
+	desc.Inputs.pPartitionedTLASInputsDesc = &inputs_;
+	desc.pPartitionedTlasOperationData = &data;
+	cmdList->ExecuteIndirectRTASOperations(std::span<const D3D12_RTAS_OPERATION_DESC>(&desc, 1));
+}
+
 D3D12_GPU_VIRTUAL_ADDRESS D3D12PartitionedTLAS::GetGPUVirtualAddress() const
 {
 	return resultBuffer_->GetResource()->GetGPUVirtualAddress();

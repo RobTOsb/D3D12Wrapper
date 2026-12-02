@@ -106,6 +106,11 @@ public:
 		return ptlasSupported_;
 	}
 
+	bool SupportsClusteredGeometry() const
+	{
+		return ptlasSupported_ && clusteredGeometrySupported_;
+	}
+
 	void GetRTASOperationPrebuildInfo(const D3D12_RTAS_OPERATION_INPUTS &inputs, D3D12_RTAS_OPERATION_PREBUILD_INFO &outInfo);
 
 	// The process's local video memory budget and what it uses of it now; false if the adapter will not say.
@@ -125,5 +130,7 @@ private:
 	bool ommSupported_ = false;
 	bool raytracingPreviewEnabled_ = false;
 	bool ptlasSupported_ = false;
+	bool experimentalShaderModelsEnabled_ = false;
+	bool clusteredGeometrySupported_ = false;
 	Microsoft::WRL::ComPtr<ID3D12DeviceRaytracing2> raytracingDevice2_;
 };

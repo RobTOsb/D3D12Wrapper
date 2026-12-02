@@ -314,7 +314,7 @@ D3D12ComputePipeline &D3D12ComputePipeline::BuildRootSignatureFromShader(const S
 	return *this;
 }
 
-void D3D12ComputePipeline::BuildComputePipeline(const ShaderCompilationResult &compileResult)
+void D3D12ComputePipeline::BuildComputePipeline(const ShaderCompilationResult &compileResult, bool allowClusteredGeometry)
 {
 	if (!rootSignature_)
 	{
@@ -331,7 +331,8 @@ void D3D12ComputePipeline::BuildComputePipeline(const ShaderCompilationResult &c
 	D3D12_COMPUTE_PIPELINE_STATE_DESC psoDesc = {};
 	psoDesc.pRootSignature = rootSignature_.Get();
 	psoDesc.CS = CD3DX12_SHADER_BYTECODE(computeShader->bytecode.data(), computeShader->bytecode.size());
-	psoDesc.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+	psoDesc.Flags = allowClusteredGeometry ? D3D12_PIPELINE_STATE_FLAG_RAYQUERY_ALLOW_CLUSTERED_GEOMETRY_ON_PRE_SM69_SHADERS
+										   : D3D12_PIPELINE_STATE_FLAG_NONE;
 
 	HRESULT hr = device_->CreateComputePipelineState(&psoDesc, IID_PPV_ARGS(&pipelineState_));
 	if (FAILED(hr))
@@ -438,10 +439,19 @@ void D3D12RaytracingPipeline::BuildRaytracingPipeline(const D3D12RaytracingPipel
 	globalRootSig->SetRootSignature(rootSignature_.Get());
 
 	// Pipeline config (max recursion depth, and the flags in the CONFIG1 form where there are any)
-	if (pipelineInfo.allowOpacityMicromaps)
+	if (pipelineInfo.allowOpacityMicromaps || pipelineInfo.allowClusteredGeometry)
 	{
+		D3D12_RAYTRACING_PIPELINE_FLAGS flags = D3D12_RAYTRACING_PIPELINE_FLAG_NONE;
+		if (pipelineInfo.allowOpacityMicromaps)
+		{
+			flags |= D3D12_RAYTRACING_PIPELINE_FLAG_ALLOW_OPACITY_MICROMAPS;
+		}
+		if (pipelineInfo.allowClusteredGeometry)
+		{
+			flags |= D3D12_RAYTRACING_PIPELINE_FLAG_ALLOW_CLUSTERED_GEOMETRY;
+		}
 		auto pipelineConfig = raytracingPipelineDesc.CreateSubobject<CD3DX12_RAYTRACING_PIPELINE_CONFIG1_SUBOBJECT>();
-		pipelineConfig->Config(pipelineInfo.maxTraceRecursionDepth, D3D12_RAYTRACING_PIPELINE_FLAG_ALLOW_OPACITY_MICROMAPS);
+		pipelineConfig->Config(pipelineInfo.maxTraceRecursionDepth, flags);
 	}
 	else
 	{
